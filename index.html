@@ -279,6 +279,7 @@ input[type=range]{width:100%;accent-color:var(--leaf)}
 .pc-stage canvas{display:block;max-width:100%;max-height:60vh;width:auto;height:auto} #pc-rect{position:absolute;display:none;border:2px solid #489F52;background:rgba(72,159,82,.12);pointer-events:none}
 /* logo step: add or drop more */
 .drop.add-logo{border-style:dashed;background:transparent;color:var(--green)} .drop.add-logo strong{color:var(--forest)} .drop.add-logo:hover,.drop.add-logo.over{border-color:var(--leaf);background:var(--leaf-tint)}
+.sf{display:grid;gap:12px;justify-items:start} .sf>p{margin:0;max-width:640px;line-height:1.55}
 
 /* ============ chlorophyll brandbook studio — published brandbook ============ */
 .bs{container-type:inline-size;container-name:bb;background:var(--bb-bg);color:var(--bb-ink);font-family:var(--bb-fb);font-size:16px;line-height:1.6;min-height:100%;-webkit-font-smoothing:antialiased}
@@ -787,7 +788,7 @@ const Store = {
   },
   async publish(slug, brand, pages, prevSlug, access = { mode: 'public' }) {
     const prot = access.mode === 'password';
-    const meta = { slug, brandId: brand.id, owner: this.uid || 'local', publishedAt: Date.now(), access: prot ? 'password' : 'public', title: prot ? 'Protected brandbook' : brand.seo?.title || brand.name, description: prot ? '' : brand.seo?.description || brand.info?.description || '' };
+    const meta = { slug, brandId: brand.id, owner: this.uid || 'local', publishedAt: Date.now(), access: prot ? 'password' : 'public', title: prot ? 'Protected brandbook' : brand.name, description: prot ? '' : brand.info?.description || '' };
     const pubBrand = clone(brand); if (pubBrand.pub) delete pubBrand.pub.pw;
     const enc = prot ? await encryptJSON({ brand: pubBrand, pages }, access.password) : null;
     if (this.mode === 'supabase') { await SB.publish(slug, brand.id, meta, prot ? null : pubBrand, prot ? null : pages, enc, prevSlug); return meta; }
@@ -1507,9 +1508,9 @@ const Site = {
   },
   seo(b, route, pages) {
     const pm = route.kind === 'page' ? pageMeta(b, route.id) : null; const ch = route.kind === 'chapter' ? b.chapters.find((c) => c.id === route.id) : null;
-    document.title = (pm ? interp(b, pm.title) + ' — ' : ch ? interp(b, ch.title) + ' — ' : '') + (b.seo?.title || b.name + ' Brand Guidelines');
+    document.title = (pm ? interp(b, pm.title) + ' — ' : ch ? interp(b, ch.title) + ' — ' : '') + (b.name + ' Brand Guidelines');
     let m = $('meta[name="description"]'); if (!m) { m = document.createElement('meta'); m.name = 'description'; document.head.appendChild(m); }
-    m.content = b.seo?.description || interp(b, b.info?.description || b.info?.tagline || '');
+    m.content = interp(b, b.info?.description || b.info?.tagline || '');
     let og = $('meta[property="og:title"]'); if (!og) { og = document.createElement('meta'); og.setAttribute('property', 'og:title'); document.head.appendChild(og); } og.content = document.title;
   },
   bind(host) {
@@ -2001,7 +2002,7 @@ function applyColor(host, v) {
 
 /* ---------- publish ---------- */
 function publicURL(slug) { return (window.APP_URL || location.href.split('#')[0]) + '#b-' + slug; }
-function domainURL(b) { const d = b.pub?.domain; return d ? 'https://' + d.replace(/^https?:\/\//, '').replace(/\/$/, '') : ''; }
+function domainURL(b) { const d = ''; return d ? 'https://' + d.replace(/^https?:\/\//, '').replace(/\/$/, '') : ''; }
 function accessLabel(b) { return b.pub?.access === 'password' ? 'Password protected' : 'Public'; }
 function accessFields(cur = 'public', pw = '') {
   return `<div class="fld"><span>Who can view it</span><div class="acc-opts" role="radiogroup">
@@ -2276,25 +2277,29 @@ async function exportZip(b) {
   ov.remove();
 }
 
-/* ---------- self-contained site file for hosting on a custom domain ---------- */
+/* ---------- self-contained site file: one index.html of this brandbook, to hand over or host anywhere ---------- */
 async function exportStaticSite(b) {
-  if (!b.pub?.slug) return toast('Publish the brandbook first', 'err');
-  const ov = document.createElement('div'); ov.className = 'seed-ov'; ov.innerHTML = `<div><span class="spin lg"></span><h2>Building your site file</h2><p class="muted" id="ss-st">Collecting the published version…</p></div>`; document.body.appendChild(ov);
+  const ov = document.createElement('div'); ov.className = 'seed-ov'; ov.innerHTML = `<div><span class="spin lg"></span><h2>Building the site file for ${esc(b.name)}</h2><p class="muted" id="ss-st">Collecting pages…</p></div>`; document.body.appendChild(ov);
   const st = (t) => { const e = $('#ss-st'); if (e) e.textContent = t; };
   try {
-    const d = await Store.getPublished(b.pub.slug); if (!d) throw new Error('Published version not found');
-    let data = d.access === 'password' ? await decryptJSON(d.enc, b.pub.pw || '') : { brand: d.brand, pages: d.pages };
-    let json = JSON.stringify(data);
+    if (typeof flushSave === 'function') await flushSave().catch(() => { });
+    if (!b.generated) throw new Error('Generate the brandbook first');
+    const all = S.brand?.id === b.id && S.pages ? S.pages : {}; const pages = {}; allPageIds(b).forEach((pid) => (pages[pid] = clone(all[pid] || { id: pid, blocks: [] })));
+    const brand = clone(b); if (brand.pub) { delete brand.pub.pw; delete brand.pub.domain; } delete brand.seo;
+    let json = JSON.stringify({ brand, pages });
     const urls = [...new Set([...json.matchAll(/"url":"([^"]+)"/g)].map((m) => m[1]).filter((u) => !u.startsWith('data:')))];
-    let n = 0; for (const u of urls) { st(`Embedding images ${++n}/${urls.length}…`); try { const blob = await (await fetch(u)).blob(); const du = await fileToDataURL(blob); json = json.split(JSON.stringify(u).slice(1, -1)).join(du); } catch (e) { } }
-    data = JSON.parse(json);
-    const payload = d.access === 'password' ? { slug: b.pub.slug, access: 'password', enc: await encryptJSON(data, b.pub.pw) } : { slug: b.pub.slug, access: 'public', brand: data.brand, pages: data.pages };
+    let n = 0; for (const u of urls) { st(`Embedding images and files ${++n}/${urls.length}…`); try { const blob = await (await fetch(u)).blob(); const du = await fileToDataURL(blob); json = json.split(JSON.stringify(u).slice(1, -1)).join(du); } catch (e) { } }
+    const data = JSON.parse(json); const slug = b.pub?.slug || slugify(b.name) || 'brandbook';
+    const prot = b.pub?.access === 'password' && b.pub?.pw;
+    const payload = prot ? { slug, access: 'password', enc: await encryptJSON(data, b.pub.pw) } : { slug, access: 'public', brand: data.brand, pages: data.pages };
+    const d = { access: prot ? 'password' : 'public' };
     st('Packing…');
     const css = $$('style').map((x) => x.textContent).join('\n');
     const js = $$('script').map((x) => x.textContent).find((t) => t.includes('const Store =')) || '';
-    const title = d.access === 'password' ? 'Protected brandbook' : (data.brand.seo?.title || data.brand.name + ' Brand Guidelines');
-    const html = `<!DOCTYPE html>\n<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${esc(title)}</title><meta name="description" content="${esc(d.access === 'password' ? '' : data.brand.seo?.description || data.brand.info?.description || '')}"><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&display=swap"><style>${css}</style></head><body><div id="app"></div><script>window.STATIC_BB=${JSON.stringify(payload).replace(/</g, '\\u003c')};<\/script><script>${js.replace(/<\/script/gi, '<\\/script')}<\/script></body></html>`;
+    const title = d.access === 'password' ? 'Protected brandbook' : (data.brand.name + ' Brand Guidelines');
+    const html = `<!DOCTYPE html>\n<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${esc(title)}</title><meta name="description" content="${esc(d.access === 'password' ? '' : data.brand.info?.description || '')}"><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&display=swap"><style>${css}</style></head><body><div id="app"></div><script>window.STATIC_BB=${JSON.stringify(payload).replace(/</g, '\\u003c')};<\/script><script>${js.replace(/<\/script/gi, '<\\/script')}<\/script></body></html>`;
     await Store.save('index.html', new Blob([html], { type: 'text/html' }));
+    toast(`Site file for ${b.name} downloaded (index.html)`);
   } catch (e) { console.error(e); toast('Could not build the site file: ' + e.message, 'err'); }
   ov.remove();
 }
@@ -2631,7 +2636,7 @@ function passwordGate(slug, d) {
 
 /* ---------- settings ---------- */
 function applySettingsPerms(b) {
-  if (!canManage(b)) $$('#set .set-sec').forEach((sec, i) => { const h = sec.querySelector('h2')?.textContent || ''; if (/Publishing|Access|Domain|Site options|Template|Delete/.test(h)) sec.remove(); });
+  if (!canManage(b)) $$('#set .set-sec').forEach((sec, i) => { const h = sec.querySelector('h2')?.textContent || ''; if (/Publishing|Access|Site file|Site options|Template|Delete/.test(h)) sec.remove(); });
   if (!isWorkspace()) $$('#set .set-sec').forEach((sec) => { const h = sec.querySelector('h2')?.textContent || ''; if (/Delete/.test(h)) sec.remove(); });
   if (!isWorkspace()) $$('#set [data-set="dup"]').forEach((x) => x.remove());
   if (Store.mode === 'supabase') { const sh = document.createElement('section'); sh.className = 'set-sec'; sh.innerHTML = `<div class="set-h"><h2>Sharing</h2><p class="muted">Give people access to this project only — without adding them to the whole team workspace.</p></div><div><button class="btn" id="set-share">${ic('share', 15)} Share project</button></div>`; $('#set').insertBefore(sh, $('#set').children[1]); $('#set-share').onclick = () => shareProject(b); }
@@ -2639,7 +2644,7 @@ function applySettingsPerms(b) {
 function renderSettings() {
   const b = S.brand; const st = pubStatus(b); const i = b.info;
   $('#app').innerHTML = `<div class="st">${studioTop(b, 'settings', `<span class="save-status" id="save-status"></span>`)}<main class="set" id="set">
-  <section class="set-sec"><div class="set-h"><h2>Brand details</h2><p class="muted">Shown in the published header, footer and SEO metadata.</p></div><form class="form" id="set-info" novalidate>
+  <section class="set-sec"><div class="set-h"><h2>Brand details</h2><p class="muted">Shown in the published header and footer, and as the page title in browsers and search results.</p></div><form class="form" id="set-info" novalidate>
     <label class="fld"><span>Brand name <em>*</em></span><input class="inp" name="name" value="${esc(b.name)}" required maxlength="60"></label><label class="fld"><span>Tagline</span><input class="inp" name="info.tagline" value="${esc(i.tagline)}" maxlength="90"></label>
     <label class="fld full"><span>Description</span><textarea class="inp" name="info.description" rows="3" maxlength="400">${esc(i.description)}</textarea></label>
     <label class="fld"><span>Industry</span><select class="inp" name="info.industry"><option value="">—</option>${INDUSTRIES.map((x) => `<option ${i.industry === x ? 'selected' : ''}>${x}</option>`).join('')}</select></label><label class="fld"><span>Website</span><input class="inp" name="info.website" value="${esc(i.website)}"></label>
@@ -2648,15 +2653,12 @@ function renderSettings() {
   <section class="set-sec"><div class="set-h"><h2>Publishing</h2><p class="muted">Edits stay private until you publish them.</p></div><div class="pub-box"><div class="pub-st"><span class="badge b-${st.k}">${st.l}</span>${b.pub?.slug ? `<span class="badge">${b.pub.access === 'password' ? ic('lock', 12) + ' Password protected' : ic('globe', 12) + ' Public'}</span><span class="muted sm">Last published ${fmtDate(b.pub.at)}</span>` : ''}</div>
     ${b.pub?.slug ? `<div class="copyrow"><input class="inp" readonly value="${esc(publicURL(b.pub.slug))}" aria-label="Public URL"><button class="btn" data-set="copy">${ic('copy', 15)} Copy</button></div><div class="row-l"><button class="btn primary" data-set="publish">${ic('globe', 15)} Update published version</button><a class="btn" href="#b-${b.pub.slug}">${ic('eye', 15)} View published</a><button class="btn danger-ghost" data-set="unpublish">${ic('eyeoff', 15)} Unpublish</button></div>` : `<p class="muted">Not published yet.</p><button class="btn primary" data-set="publish">${ic('globe', 15)} Publish brandbook</button>`}</div></section>
   <section class="set-sec"><div class="set-h"><h2>Access</h2><p class="muted">Choose who can open the published brandbook. Password protection encrypts the content itself.</p></div><form id="set-acc" class="acc-form">${accessFields(b.pub?.access || 'public', b.pub?.pw || '')}<button class="btn primary" type="submit">${b.pub?.slug ? 'Save & update published version' : 'Save access setting'}</button></form></section>
-  <section class="set-sec"><div class="set-h"><h2>Domain</h2><p class="muted">Use the default chlorophyll link, or host the brandbook on your own domain.</p></div><form id="set-dom" class="acc-form">
-    <div class="acc-opts"><label class="acc ${b.pub?.domain ? '' : 'on'}"><input type="radio" name="dom" value="default" ${b.pub?.domain ? '' : 'checked'}><span class="acc-ic">${ic('link', 18)}</span><span><strong>Default link</strong><small>${b.pub?.slug ? esc(publicURL(b.pub.slug)) : 'Assigned when you publish'}</small></span></label><label class="acc ${b.pub?.domain ? 'on' : ''}"><input type="radio" name="dom" value="custom" ${b.pub?.domain ? 'checked' : ''}><span class="acc-ic">${ic('globe', 18)}</span><span><strong>Custom domain</strong><small>e.g. brand.yourcompany.com</small></span></label></div>
-    <div class="dom-custom" ${b.pub?.domain ? '' : 'hidden'}><label class="fld"><span>Domain</span><input class="inp" name="domain" value="${esc(b.pub?.domain || '')}" placeholder="brand.yourcompany.com"></label>
-    <ol class="dom-steps"><li><strong>Download the site file</strong> — a single self-contained <code>index.html</code> of the published version (password protection included).</li><li><strong>Upload it to your host</strong> — any static host works (Netlify, Vercel, GitHub Pages, S3, your web server).</li><li><strong>Point your domain</strong> — add the CNAME or A record your host gives you, then re-download and re-upload after each update.</li></ol>
-    <button type="button" class="btn" data-set="sitefile" ${b.pub?.slug ? '' : 'disabled'}>${ic('download', 15)} Download site file</button>${b.pub?.slug ? '' : '<p class="muted sm">Publish first to download the site file.</p>'}</div>
-    <div><button class="btn primary" type="submit">Save domain</button></div></form></section>
+  <section class="set-sec"><div class="set-h"><h2>Site file</h2><p class="muted">Hand the brandbook over to a client, or host it on any domain.</p></div><div class="sf">
+    <p>Downloads <strong>${esc(b.name)}</strong> as a single self-contained <code>index.html</code>: every page, image and download is built in, so it works on its own with nothing else to install.${b.pub?.access === 'password' && b.pub?.pw ? ' It keeps your password protection.' : ''}</p>
+    <ol class="dom-steps"><li><strong>Download the site file</strong>. It’s built from the latest saved version of this brandbook, so you don’t need to publish first.</li><li><strong>Upload it to any static host</strong> (Netlify, Vercel, GitHub Pages, S3 or a web server), or send it to your client.</li><li><strong>After any change</strong>, download it again and replace the old file.</li></ol>
+    <button type="button" class="btn primary" data-set="sitefile">${ic('download', 15)} Download site file</button></div></section>
   <section class="set-sec"><div class="set-h"><h2>Site options</h2><p class="muted">Features shown on the published brandbook.</p></div><div><label class="tog"><input type="checkbox" data-siteopt="search" ${b.siteOpts?.search === false ? '' : 'checked'}><span>Show search in the top bar</span></label><p class="muted sm">Changes apply to the published site after you update it.</p></div></section>
-  <section class="set-sec"><div class="set-h"><h2>SEO</h2><p class="muted">Title and description for the published brandbook.</p></div><form class="form" id="set-seo"><label class="fld full"><span>Page title</span><input class="inp" name="seo.title" value="${esc(b.seo?.title || '')}" placeholder="${esc(b.name)} Brand Guidelines" maxlength="70"></label><label class="fld full"><span>Meta description</span><textarea class="inp" name="seo.description" rows="2" maxlength="160" placeholder="${esc(i.description || '')}">${esc(b.seo?.description || '')}</textarea></label><div class="fld full"><button class="btn primary" type="submit">Save SEO</button></div></form></section>
-  <section class="set-sec"><div class="set-h"><h2>Export & share</h2></div><div class="row-l"><button class="btn" data-set="pdf">${ic('pdf', 15)} Export brandbook as PDF</button><button class="btn" data-set="zip">${ic('download', 15)} Download asset library (.zip)</button><button class="btn" data-set="dup">${ic('dup', 15)} Duplicate brandbook</button></div></section>
+  <section class="set-sec"><div class="set-h"><h2>Export & share</h2></div><div class="row-l"><button class="btn" data-set="pdf">${ic('pdf', 15)} Export brandbook as PDF</button><button class="btn" data-set="zip">${ic('download', 15)} Download asset library (.zip)</button><button class="btn" data-set="sitefile">${ic('globe', 15)} Download site file (index.html)</button><button class="btn" data-set="dup">${ic('dup', 15)} Duplicate brandbook</button></div></section>
   <section class="set-sec"><div class="set-h"><h2>Template</h2><p class="muted">Rebuild every chapter and page from the default template. Your logo, colours, type, imagery and assets are kept.</p></div><button class="btn danger-ghost" data-set="reset">${ic('reset', 15)} Reset to default template</button></section>
   <section class="set-sec danger"><div class="set-h"><h2>Delete brandbook</h2><p class="muted">Permanently removes this brand and takes its published site offline.</p></div><button class="btn danger" data-set="delete">${ic('trash', 15)} Delete brandbook</button></section></main></div>`;
   setSaveState('saved');
@@ -2664,10 +2666,7 @@ function renderSettings() {
   $('#set-info').onsubmit = async (e) => { e.preventDefault(); const fd = new FormData(e.target); const name = String(fd.get('name') || '').trim(); if (name.length < 2) { e.target.name.classList.add('err'); return toast('Brand name needs at least 2 characters', 'err'); } const web = String(fd.get('info.website') || '').trim(); if (web && !/^(https?:\/\/)?([\w-]+\.)+[a-z]{2,}(\/\S*)?$/i.test(web)) return toast('Enter a valid website', 'err'); const em = String(fd.get('info.email') || '').trim(); if (em && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(em)) return toast('Enter a valid email', 'err'); for (const [k, v] of fd.entries()) setPath(b, k, String(v).trim()); await saveB('Details saved'); renderSettings(); };
   bindAccess($('#set-acc'));
   $('#set-acc').onsubmit = async (e) => { e.preventDefault(); const acc = readAccess(e.target); if (!acc) return; b.pub = { ...(b.pub || {}), access: acc.mode, pw: acc.mode === 'password' ? acc.password : '' }; if (b.pub.slug) { await doPublish(b.pub.slug, acc); } else await saveB('Access saved'); renderSettings(); };
-  $$('#set-dom input[name="dom"]').forEach((r) => (r.onchange = () => { $$('#set-dom .acc').forEach((l) => l.classList.toggle('on', l.querySelector('input').checked)); $('.dom-custom').hidden = r.value !== 'custom' || !r.checked; }));
-  $('#set-dom').onsubmit = async (e) => { e.preventDefault(); const custom = $('#set-dom input[name="dom"]:checked').value === 'custom'; let dom = custom ? e.target.domain.value.trim().toLowerCase().replace(/^https?:\/\//, '').replace(/\/.*$/, '') : ''; if (custom && !/^([a-z0-9-]+\.)+[a-z]{2,}$/.test(dom)) { e.target.domain.classList.add('err'); return toast('Enter a valid domain like brand.yourcompany.com', 'err'); } b.pub = { ...(b.pub || {}), domain: dom }; await saveB(dom ? 'Custom domain saved' : 'Using the default link'); renderSettings(); };
   $$('#set [data-siteopt]').forEach((c) => (c.onchange = async () => { b.siteOpts = { ...(b.siteOpts || {}), [c.dataset.siteopt]: c.checked }; await saveB('Site options saved'); }));
-  $('#set-seo').onsubmit = async (e) => { e.preventDefault(); const fd = new FormData(e.target); b.seo = { title: String(fd.get('seo.title')).trim(), description: String(fd.get('seo.description')).trim() }; await saveB('SEO saved'); };
   $('#set').onclick = async (e) => { const t = e.target.closest('[data-set]'); if (!t) return; const a = t.dataset.set;
     if (a === 'copy') copyText(publicURL(b.pub.slug), 'Link copied');
     if (a === 'publish') { await publishFlow(); renderSettings(); }
